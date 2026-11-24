@@ -1,0 +1,153 @@
+# Python Virtual Environment
+venv/
+env/
+ENV/
+.venv
+
+# Python Compiled Files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# IDE and Editor Files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+*.sublime-project
+*.sublime-workspace
+.project
+.pydevproject
+.settings/
+*.code-workspace
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*.ipynb
+
+# PyCharm
+.idea/
+*.iml
+
+# Streamlit Cache
+.streamlit/
+*.streamlit/
+.streamlit_cache/
+
+# Model Files and Checkpoints
+*.pt
+*.pth
+*.pkl
+*.pickle
+model_weights.*
+checkpoint_*
+
+# Data Files
+*.csv
+data/
+*.xlsx
+*.xls
+*.feather
+*.parquet
+
+# Logs
+*.log
+logs/
+*.log.*
+
+# Environment Variables
+.env
+.env.local
+.env.*.local
+
+# OS Files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Temporary Files
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Package Lock Files (optional - include if you prefer consistency)
+# poetry.lock
+# Pipfile.lock
+
+# Large Files
+*.hdf5
+*.h5
+*.db
+*.sqlite
+*.sqlite3
+
+# Backup Files
+*.bak
+*.backup
+*~
+
+# Config Files (if containing secrets)
+config_secret.py
+secrets.json
+credentials.json
+
+# Test Coverage
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+
+# Type Checking
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Generated Documentation
+site/
+docs/_build/
+
+# Misc
+.cache/
+.venv/
+node_modules/
+.npm/
+
+# Summary and Explanation Files
+DELIVERY_SUMMARY.txt
+QUICK_START.txt
+YFINANCE_FIX_SUMMARY.md
+BOOL_FUNCTION_FIX.md
+HOTFIX_SUMMARY.txt
+NAIVE_BASELINE_FIX.md
+PROJECT_SUMMARY.md
+VIVA_AND_PRESENTATION.md
+PROJECT_SUMMARY.md
+NAIVE_BASELINE_FIX.md
+CHANGES_BY_FILE.md
+DELIVERY_SUMMARY_REFACTOR.md
+FINAL_DELIVERY_PACKAGE.md
+FINAL_SUMMARY.txt
+REFACTOR_SUMMARY.md
