@@ -129,9 +129,15 @@ def test_synthetic_prepare_data():
     
     # Transform all data with training scaler
     scaled_data = scaler.transform(data_arr)
+    scaled_train = scaled_data[:train_end + lookback]
     
     print(f"✓ Scaled data: min={scaled_data.min():.4f}, max={scaled_data.max():.4f}")
-    assert scaled_data.min() >= 0 and scaled_data.max() <= 1, "Scaled data should be in [0, 1]"
+    # Only the data the scaler was fitted on is guaranteed to lie in [0, 1]. Later
+    # (val/test) prices may fall outside the training range, which is expected
+    # and is exactly what fitting on train only implies.
+    assert np.isclose(scaled_train.min(), 0) and np.isclose(scaled_train.max(), 1), \
+        "Training data should span exactly [0, 1]"
+    np.testing.assert_allclose(scaler.inverse_transform(scaled_data), data_arr, rtol=1e-9)
     
     print("\n" + "="*70)
     print("✓ ALL OFFLINE TESTS PASSED")

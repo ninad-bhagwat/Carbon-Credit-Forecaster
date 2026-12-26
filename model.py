@@ -18,10 +18,21 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import TensorDataset, DataLoader
 import logging
+import copy
 
 # Configure logging
 logging.basicConfig(level=logging.WARNING)
 logger = logging.getLogger(__name__)
+
+
+def inverse_scale_carbon(scaled_values, scaler, carbon_price_index=0):
+    """
+    Inverse-scale carbon price values (any shape) using the training-fit MinMaxScaler.
+
+    MinMaxScaler stores X_scaled = X * scale_ + min_, so the inverse is
+    X = (X_scaled - min_) / scale_.
+    """
+    return (np.asarray(scaled_values, dtype=float) - scaler.min_[carbon_price_index]) / scaler.scale_[carbon_price_index]
 
 
 class BiLSTMModel(nn.Module):
@@ -208,6 +219,8 @@ class ModelTrainer:
         print("="*50 + "\n")
         
         best_val_loss = float('inf')
+        best_epoch = 0
+        best_state = None
         patience_counter = 0
         
         for epoch in range(epochs):
@@ -222,12 +235,19 @@ class ModelTrainer:
             # Early stopping
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
+                best_epoch = epoch + 1
+                best_state = copy.deepcopy(self.model.state_dict())
                 patience_counter = 0
             else:
                 patience_counter += 1
                 if patience_counter >= patience:
                     print(f"\nEarly stopping at epoch {epoch+1}")
                     break
+        
+        # Restore the weights from the best validation epoch
+        if best_state is not None:
+            self.model.load_state_dict(best_state)
+            print(f"Restored best weights from epoch {best_epoch} (val loss {best_val_loss:.6f})")
         
         print("\n" + "="*50)
         print("Training complete!")
@@ -236,7 +256,8 @@ class ModelTrainer:
         return {
             'train_losses': self.train_losses,
             'val_losses': self.val_losses,
-            'best_val_loss': best_val_loss
+            'best_val_loss': best_val_loss,
+            'best_epoch': best_epoch
         }
     
     def predict(self, X_data):
@@ -382,10 +403,12 @@ def evaluate_model(trainer, data, device='cpu'):
     horizon_rmse = np.sqrt(np.mean((y_test_original - y_pred) ** 2, axis=0))
     horizon_mae = np.mean(np.abs(y_test_original - y_pred), axis=0)
     
-    # Directional accuracy (does prediction get sign of change right?)
-    y_test_change = np.diff(y_test_original, axis=1, prepend=y_test_original[:, :1])
-    y_pred_change = np.diff(y_pred, axis=1, prepend=y_pred[:, :1])
-    directional_acc = np.mean(np.sign(y_test_change) == np.sign(y_pred_change)) * 100
+    # Directional accuracy: for every forecast day, did the model get the direction
+    # of the move relative to the last observed price (end of the input window) right?
+    last_observed = inverse_scale_carbon(data['X_test'][:, -1, 0], data['scaler'])[:, np.newaxis]
+    actual_dir = np.sign(y_test_original - last_observed)
+    pred_dir = np.sign(y_pred - last_observed)
+    directional_acc = np.mean(actual_dir == pred_dir) * 100
     
     metrics = {
         'rmse': rmse,
@@ -434,12 +457,7 @@ def create_naive_baseline_per_window(y_test_windows, data, scaler):
     X_test_last_carbon_scaled = data['X_test'][:, -1, 0]  # Shape: (n_test,)
     
     # Inverse scale using the training-fit scaler
-    # Formula: original = (scaled * scale + min) for each feature
-    # For single feature (carbon only):
-    min_carbon = scaler.data_min_[0]
-    scale_carbon = scaler.scale_[0]
-    
-    X_test_last_carbon_original = X_test_last_carbon_scaled * scale_carbon + min_carbon
+    X_test_last_carbon_original = inverse_scale_carbon(X_test_last_carbon_scaled, scaler)
     # Shape: (n_test,)
     
     # Repeat last price across the horizon
@@ -471,10 +489,7 @@ def create_drift_baseline_per_window(y_test_windows, data, scaler):
     X_test_last_two_carbon_scaled = data['X_test'][:, -2:, 0]  # Shape: (n_test, 2)
     
     # Inverse scale using the training-fit scaler
-    min_carbon = scaler.data_min_[0]
-    scale_carbon = scaler.scale_[0]
-    
-    X_test_last_two_carbon_original = X_test_last_two_carbon_scaled * scale_carbon + min_carbon
+    X_test_last_two_carbon_original = inverse_scale_carbon(X_test_last_two_carbon_scaled, scaler)
     # Shape: (n_test, 2)
     
     # Calculate daily drift from the last two prices
@@ -491,8 +506,8 @@ def create_drift_baseline_per_window(y_test_windows, data, scaler):
 
 def create_ma_baseline_per_window(y_test_windows, data, scaler, window=20):
     """
-    Create moving average baseline: use the mean price over the lookback window
-    as the forecast.
+    Create moving average baseline: use the mean price over the last `window`
+    days of the lookback as the forecast.
     
     Args:
         y_test_windows (np.ndarray): Test targets, shape (n_test, horizon)
@@ -512,14 +527,11 @@ def create_ma_baseline_per_window(y_test_windows, data, scaler, window=20):
     X_test_lookback_carbon_scaled = data['X_test'][:, :, 0]  # Shape: (n_test, lookback)
     
     # Inverse scale using the training-fit scaler
-    min_carbon = scaler.data_min_[0]
-    scale_carbon = scaler.scale_[0]
-    
-    X_test_lookback_carbon_original = X_test_lookback_carbon_scaled * scale_carbon + min_carbon
+    X_test_lookback_carbon_original = inverse_scale_carbon(X_test_lookback_carbon_scaled, scaler)
     # Shape: (n_test, lookback)
     
-    # Calculate MA (mean of lookback window)
-    ma_prices = np.mean(X_test_lookback_carbon_original, axis=1, keepdims=True)
+    # Calculate MA over the last `window` days of the lookback (20-day MA by default)
+    ma_prices = np.mean(X_test_lookback_carbon_original[:, -window:], axis=1, keepdims=True)
     # Shape: (n_test, 1)
     
     # Create forecast: repeat MA across horizon
@@ -793,10 +805,11 @@ def walk_forward_validation(data, n_folds=5, lookback=60, forecast_horizon=30,
     """
     Walk-forward (rolling-origin) validation to assess model robustness.
     
-    Prevents overfitting assessment by using a forward-chaining approach:
-    - Fold 1: Train on first 40%, test on next 20%
-    - Fold 2: Train on first 60%, test on next 20%
-    - Fold 3: Train on first 80%, test on remaining
+    Expanding-window (forward-chaining) evaluation. The sequences are split into
+    n_folds + 1 blocks; fold k trains on blocks 1..k and tests on block k+1.
+    Inside each fold the last 15% of the training part is held out for early
+    stopping, and `forecast_horizon` windows are purged before the validation
+    and test blocks so overlapping target windows cannot leak information.
     
     Args:
         data (dict): Prepared data dictionary
@@ -813,6 +826,17 @@ def walk_forward_validation(data, n_folds=5, lookback=60, forecast_horizon=30,
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     fold_results = []
     
+    # The model's output size must match the targets that were built in prepare_data
+    if forecast_horizon != data['forecast_horizon']:
+        logger.warning(
+            f"forecast_horizon={forecast_horizon} does not match the prepared data "
+            f"({data['forecast_horizon']}); using the data's horizon."
+        )
+    forecast_horizon = data['forecast_horizon']
+    # Consecutive windows overlap: window i's targets cover the same days as the inputs/targets
+    # of the next `forecast_horizon` windows. Purge that many windows at each boundary.
+    purge = forecast_horizon
+    
     # Combine all sequences for rolling-origin split
     X_all = np.vstack([data['X_train'], data['X_val'], data['X_test']])
     y_all = np.vstack([data['y_train'], data['y_val'], data['y_test']])
@@ -827,16 +851,28 @@ def walk_forward_validation(data, n_folds=5, lookback=60, forecast_horizon=30,
         train_end = fold_size * (fold + 1)
         test_end = min(train_end + fold_size, n_total)
         
-        X_fold_train = X_all[:train_end]
-        y_fold_train = y_all[:train_end]
+        # Layout: [ train | purge | val | purge | test ]
+        usable_end = train_end - purge          # nothing within `purge` windows of the test block
+        val_size = max(int(0.15 * usable_end), 1)
+        val_start = usable_end - val_size
+        fit_end = val_start - purge             # keep train targets out of the validation block
+        
+        X_fold_train = X_all[:fit_end]
+        y_fold_train = y_all[:fit_end]
+        X_fold_val = X_all[val_start:usable_end]
+        y_fold_val = y_all[val_start:usable_end]
         X_fold_test = X_all[train_end:test_end]
         y_fold_test = y_all[train_end:test_end]
         
         if len(X_fold_test) < 5:
             print(f"  Skipping fold (insufficient test samples)")
             continue
+        if fit_end < max(batch_size, 10) or len(X_fold_val) < 1:
+            print(f"  Skipping fold (insufficient training samples after purging)")
+            continue
         
-        print(f"  Train: {len(X_fold_train)} sequences, Test: {len(X_fold_test)} sequences")
+        print(f"  Train: {len(X_fold_train)}, Val: {len(X_fold_val)}, Test: {len(X_fold_test)} sequences "
+              f"(purge gap {purge})")
         
         try:
             # Create model
@@ -855,15 +891,15 @@ def walk_forward_validation(data, n_folds=5, lookback=60, forecast_horizon=30,
             )
             train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
             
-            test_dataset = TensorDataset(
-                torch.FloatTensor(X_fold_test),
-                torch.FloatTensor(y_fold_test)
+            val_dataset = TensorDataset(
+                torch.FloatTensor(X_fold_val),
+                torch.FloatTensor(y_fold_val)
             )
-            test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
+            val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
             
-            # Train
+            # Train (early stopping on the held-out validation block, never on the test block)
             trainer = ModelTrainer(model, device=device, learning_rate=learning_rate)
-            trainer.train(train_loader, train_loader, epochs=epochs, patience=3)
+            trainer.train(train_loader, val_loader, epochs=epochs, patience=3)
             
             # Test
             y_pred_fold = trainer.predict(X_fold_test)
@@ -929,6 +965,9 @@ def walk_forward_validation(data, n_folds=5, lookback=60, forecast_horizon=30,
         'mape_mean': mape_mean,
         'mape_std': mape_std
     }
+
+
+if __name__ == "__main__":
     from data_loader import prepare_data
     
     # Test the model

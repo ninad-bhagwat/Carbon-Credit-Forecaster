@@ -52,8 +52,9 @@ MANIFEST
 *.iml
 
 # Streamlit Cache
-.streamlit/
-*.streamlit/
+.streamlit/*
+!.streamlit/config.toml
+
 .streamlit_cache/
 
 # Model Files and Checkpoints

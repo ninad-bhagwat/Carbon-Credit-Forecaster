@@ -95,7 +95,9 @@ def test_index_join_compatibility():
     
     print(f"  ✓ After fill & dropna: {len(merged)} rows")
     
-    assert len(merged) == 8, "Should have 8 rows after alignment"
+    # Left join keeps every carbon (df1) row; the energy gap at the start is
+    # back-filled, so no carbon rows are dropped.
+    assert len(merged) == 10, "Left join + fill should keep all 10 carbon rows"
     assert 'carbon' in merged.columns and 'energy' in merged.columns
     assert merged.isna().sum().sum() == 0, "Should have no NaNs after fill"
     

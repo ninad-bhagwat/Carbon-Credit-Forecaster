@@ -80,7 +80,7 @@ def download_data(ticker='KRBN', years=5):
             data.index = data.index.tz_localize(None)
         data.index = data.index.normalize()
         
-        print(f"✓ Downloaded {len(data)} records for {ticker}")
+        print(f"[OK] Downloaded {len(data)} records for {ticker}")
         return data[['Close']].copy()
     
     except Exception as e:
@@ -176,7 +176,7 @@ def download_energy_features(years=5):
             ng.index = ng.index.tz_localize(None)
         ng.index = ng.index.normalize()
         
-        print(f"✓ Downloaded Brent ({len(brent)} records) and NG ({len(ng)} records)")
+        print(f"[OK] Downloaded Brent ({len(brent)} records) and NG ({len(ng)} records)")
         return brent[['Close']].copy(), ng[['Close']].copy()
     
     except Exception as e:
@@ -277,7 +277,7 @@ def handle_missing_values(data):
     return data
 
 
-def create_sequences(data, lookback=60, forecast_horizon=30, mode='price'):
+def create_sequences(data, lookback=60, forecast_horizon=30, mode='price', raw_prices=None):
     """
     Create sequences for LSTM training.
     
@@ -287,6 +287,9 @@ def create_sequences(data, lookback=60, forecast_horizon=30, mode='price'):
         forecast_horizon (int): Number of days to predict
         mode (str): 'price' for price-level target (default), 
                    'return' for log-return target relative to window end
+        raw_prices (np.ndarray, optional): Unscaled carbon prices aligned with `data`.
+            Used for 'return' mode, because log-returns of MinMax-scaled values
+            (which can be ~0 or negative) are meaningless. Defaults to data[:, 0].
     
     Returns:
         tuple: (X, y) where X is input sequences and y is target sequences
@@ -294,6 +297,7 @@ def create_sequences(data, lookback=60, forecast_horizon=30, mode='price'):
     X, y = [], []
     
     min_length = lookback + forecast_horizon
+    price_col = np.asarray(raw_prices, dtype=float).ravel() if raw_prices is not None else data[:, 0]
     
     for i in range(len(data) - min_length + 1):
         # Input: lookback days of all features
@@ -307,8 +311,8 @@ def create_sequences(data, lookback=60, forecast_horizon=30, mode='price'):
         elif mode == 'return':
             # Log-return: predict log-returns relative to last observed price in window
             # This makes the target stationary and easier to learn
-            last_price = data[i + lookback - 1, 0]
-            future_prices = data[i + lookback:i + lookback + forecast_horizon, 0]
+            last_price = price_col[i + lookback - 1]
+            future_prices = price_col[i + lookback:i + lookback + forecast_horizon]
             # Log returns: log(future_price / last_price)
             # Avoid log(0) by clipping
             future_prices_clipped = np.clip(future_prices, 1e-8, None)
@@ -398,7 +402,7 @@ def prepare_data(ticker='KRBN', years=5, lookback=60, forecast_horizon=30,
     print("\nFitting MinMaxScaler on training data only...")
     scaler = MinMaxScaler(feature_range=(0, 1))
     scaler.fit(train_data_raw)
-    print("  ✓ Scaler fitted on training set")
+    print("  [OK] Scaler fitted on training set")
     
     # Transform all splits using the training-fitted scaler
     train_data_scaled = scaler.transform(train_data_raw)
@@ -407,9 +411,12 @@ def prepare_data(ticker='KRBN', years=5, lookback=60, forecast_horizon=30,
     
     # Create sequences
     print("\nCreating sequences...")
-    X_train, y_train = create_sequences(train_data_scaled, lookback, forecast_horizon, mode=mode)
-    X_val, y_val = create_sequences(val_data_scaled, lookback, forecast_horizon, mode=mode)
-    X_test, y_test = create_sequences(test_data_scaled, lookback, forecast_horizon, mode=mode)
+    X_train, y_train = create_sequences(train_data_scaled, lookback, forecast_horizon, mode=mode,
+                                        raw_prices=train_data_raw[:, 0])
+    X_val, y_val = create_sequences(val_data_scaled, lookback, forecast_horizon, mode=mode,
+                                    raw_prices=val_data_raw[:, 0])
+    X_test, y_test = create_sequences(test_data_scaled, lookback, forecast_horizon, mode=mode,
+                                      raw_prices=test_data_raw[:, 0])
     
     print(f"  Sequences created:")
     print(f"    X_train: {X_train.shape}, y_train: {y_train.shape}")
@@ -513,22 +520,22 @@ def reconstruct_prices_from_returns(log_returns, last_price):
     """
     Reconstruct prices from predicted log-returns.
     
+    The targets built by create_sequences(mode='return') are cumulative log-returns
+    measured from the last observed price, i.e. r_t = log(P_t / P_last). So each
+    day is reconstructed directly from P_last (no chaining day-to-day).
+    
     Args:
         log_returns (np.ndarray): Predicted log returns, shape (n_samples, forecast_horizon)
-        last_price (float): Last observed price in the window
+        last_price (float or np.ndarray): Last observed price per window
+            (scalar, or shape (n_samples,))
     
     Returns:
         np.ndarray: Reconstructed prices, shape (n_samples, forecast_horizon)
     """
-    # Price_t = Price_{t-1} * exp(log_return_t)
-    prices = np.zeros_like(log_returns)
-    prev_price = last_price
-    
-    for t in range(log_returns.shape[1]):
-        prices[:, t] = prev_price * np.exp(log_returns[:, t])
-        prev_price = prices[:, t]  # Update for next step
-    
-    return prices
+    log_returns = np.asarray(log_returns, dtype=float)
+    last_price = np.asarray(last_price, dtype=float).reshape(-1, 1)
+    # P_t = P_last * exp(r_t)
+    return last_price * np.exp(log_returns)
 
 
 if __name__ == "__main__":

@@ -33,8 +33,12 @@ from model import (
     calculate_forecast_volatility,
     create_naive_baseline_per_window,
     create_drift_baseline_per_window,
-    evaluate_model
+    create_ma_baseline_per_window,
+    evaluate_model,
+    inverse_scale_carbon,
+    ModelTrainer,
 )
+from torch.utils.data import TensorDataset, DataLoader
 from config import Config, DataConfig, ModelConfig
 
 
@@ -312,7 +316,9 @@ class TestBaselines:
         for i in range(n_test):
             last_price_scaled = X_test[i, -1, 0]
             # Inverse transform
-            last_price_original = last_price_scaled * scaler.scale_[0] + scaler.data_min_[0]
+            dummy = np.zeros((1, n_features))
+            dummy[0, 0] = last_price_scaled
+            last_price_original = scaler.inverse_transform(dummy)[0, 0]
             
             # All forecasts in this row should equal this price
             expected = np.full(horizon, last_price_original)
@@ -322,6 +328,69 @@ class TestBaselines:
                 decimal=10,
                 err_msg=f"Row {i}: naive should repeat last price"
             )
+
+
+class TestBaselineScaling:
+    """Regression tests: baselines must be inverse-scaled exactly like the targets."""
+
+    @staticmethod
+    def _setup():
+        rng = np.random.default_rng(0)
+        raw = np.column_stack([
+            np.linspace(20, 40, 300) + rng.normal(0, 0.5, 300),
+            rng.normal(80, 5, 300),
+            rng.normal(3, 0.3, 300),
+        ])
+        scaler = MinMaxScaler().fit(raw[:200])
+        scaled = scaler.transform(raw)
+        X, y = create_sequences(scaled[200:], lookback=30, forecast_horizon=10)
+        return raw, scaler, {'X_test': X, 'y_test': y}
+
+    def test_inverse_scale_carbon_matches_sklearn(self):
+        raw, scaler, _ = self._setup()
+        scaled = scaler.transform(raw)
+        np.testing.assert_allclose(inverse_scale_carbon(scaled[:, 0], scaler), raw[:, 0], rtol=1e-10)
+
+    def test_naive_baseline_equals_real_last_price(self):
+        raw, scaler, data = self._setup()
+        naive = create_naive_baseline_per_window(data['y_test'], data, scaler)
+        # Window i of the test block ends at raw row 200 + i + lookback - 1
+        expected_last = raw[200 + 30 - 1: 200 + 30 - 1 + len(naive), 0]
+        np.testing.assert_allclose(naive[:, 0], expected_last, rtol=1e-10)
+
+    def test_baselines_in_same_units_as_targets(self):
+        raw, scaler, data = self._setup()
+        y_orig = inverse_transform_predictions(data['y_test'], scaler)
+        for fn in (create_naive_baseline_per_window, create_drift_baseline_per_window,
+                   create_ma_baseline_per_window):
+            pred = fn(data['y_test'], data, scaler)
+            # Day-1 forecasts must be within a few dollars of the truth; the old
+            # scaling bug put them ~$10 off. (Later days of drift can legitimately wander.)
+            assert np.abs(pred[:, 0] - y_orig[:, 0]).mean() < 3, f"{fn.__name__} is off by a scaling error"
+
+    def test_ma_baseline_uses_last_20_days(self):
+        raw, scaler, data = self._setup()
+        ma = create_ma_baseline_per_window(data['y_test'], data, scaler, window=20)
+        expected = inverse_scale_carbon(data['X_test'][:, -20:, 0], scaler).mean(axis=1)
+        np.testing.assert_allclose(ma[:, 0], expected, rtol=1e-10)
+
+
+class TestEarlyStopping:
+    """Early stopping must leave the model at its best validation epoch."""
+
+    def test_best_weights_restored(self):
+        torch.manual_seed(0)
+        rng = np.random.default_rng(0)
+        X = torch.FloatTensor(rng.random((64, 10, 3)))
+        y = torch.FloatTensor(rng.random((64, 5)))
+        loader = DataLoader(TensorDataset(X, y), batch_size=16)
+        model = BiLSTMModel(n_features=3, hidden_size=8, forecast_horizon=5)
+        trainer = ModelTrainer(model, learning_rate=0.05)
+        history = trainer.train(loader, loader, epochs=8, patience=10)
+        final_val = trainer.validate(loader)
+        assert np.isclose(final_val, history['best_val_loss'], rtol=1e-5), \
+            "Model after training should have the best validation loss, not the last epoch's"
+        assert history['best_epoch'] == int(np.argmin(history['val_losses'])) + 1
 
 
 class TestVolatilityCalculations:

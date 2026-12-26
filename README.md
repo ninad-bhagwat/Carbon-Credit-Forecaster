@@ -1,617 +1,266 @@
-# Carbon Credit Price & Volatility Forecaster Using Deep Learning
+# Carbon Credit Price & Volatility Forecaster
 
-## 📌 Project Overview
+A college mini project that forecasts the price of a **carbon ETF** for the next 30 trading days using a **Bidirectional LSTM (BiLSTM)** neural network, and checks honestly whether that forecast is any better than simple rules of thumb. Everything is shown in an interactive **Streamlit** dashboard.
 
-This is a **college-level machine learning project** that builds a **Bidirectional LSTM (BiLSTM) deep learning model** to predict carbon ETF (Exchange-Traded Fund) prices for the next 30 trading days. The application downloads real-time financial data, trains a neural network on historical patterns, and displays interactive forecasts through a Streamlit web dashboard.
-
-### Key Objectives
-- ✅ Predict carbon ETF prices using deep learning
-- ✅ Analyze market volatility from neural network predictions
-- ✅ Compare model performance against a baseline (no-change) forecast
-- ✅ Provide a user-friendly interactive dashboard
-- ✅ Learn BiLSTM architecture, time series forecasting, and PyTorch
-
-### Why Carbon Credits?
-Carbon credits are instruments used in cap-and-trade markets to regulate emissions. Their prices reflect global climate policy, energy markets, and regulatory changes—making them interesting for demonstrating machine learning in finance.
-
----
-
-## 🛠️ Technology Stack
-
-| Component | Technology | Version |
-|-----------|-----------|---------|
-| **Deep Learning** | PyTorch | 2.0.1 |
-| **Data Processing** | Pandas, NumPy | 2.0.3, 1.24.3 |
-| **Data Source** | Yahoo Finance (yfinance) | 0.2.32 |
-| **Preprocessing** | Scikit-learn | 1.3.0 |
-| **Dashboard** | Streamlit | 1.28.1 |
-| **Visualization** | Plotly, Matplotlib | 5.16.1, 3.7.2 |
-| **Language** | Python | 3.8+ |
+> **Read this file first.** It is the reference for how the project works. The other documents build on it:
+>
+> | File | What it is for |
+> |---|---|
+> | `00_START_HERE.md` | Map of all documents and the order to read them |
+> | `README.md` (this file) | How the whole project works, from data to dashboard |
+> | `CODE_WALKTHROUGH.md` | Every file and every function, explained in plain language |
+> | `VIVA_AND_PRESENTATION.md` | Presentation script and viva questions with answers |
+> | `PROJECT_SUMMARY.md` | Current status, latest results, and the history of bug fixes |
+> | `QUICK_START.txt` | Commands only: install, run, test |
+> | `../Dashboard_Presentation_Guide.pdf` | Every word on the dashboard, with screenshots |
 
 ---
 
-## 📁 Project Structure
+## 1. The idea in one paragraph
+
+Companies in cap-and-trade schemes (EU, UK, California, RGGI) must hold a **carbon allowance** for every tonne of CO₂ they emit. Allowances are traded, so they have a market price. Ordinary investors can buy that price through **ETFs** (exchange-traded funds) such as **KRBN**. This project downloads five years of KRBN's daily closing price, together with **Brent crude oil** and **natural gas** prices (energy prices affect how much companies emit and therefore how many allowances they need). A BiLSTM reads the last **60 trading days** of all three prices and outputs a forecast for each of the next **30 trading days**. The forecast is then scored on a period the model has never seen and compared against three simple baselines.
+
+## 2. The honest result (read this before presenting)
+
+On the live KRBN data downloaded on 26 Dec 2026 (default settings), the held-out test results were:
+
+| Forecaster | RMSE | MAE | MAPE |
+|---|---|---|---|
+| BiLSTM (our model) | $2.69 | $2.47 | 7.18% |
+| Naive (repeat last price) | $1.47 | $1.12 | 3.34% |
+| Drift (extend last day's change) | $5.61 | $4.11 | 12.20% |
+| 20-day moving average | **$1.20** | **$0.98** | **2.92%** |
+
+Directional accuracy of the BiLSTM: **50%** (no better than a coin flip). Walk-forward validation (5 folds): mean RMSE **$3.22 ± $2.01**.
+
+**So the BiLSTM does not beat the simple baselines on this data.** That is a normal and well-known result for daily financial prices, which behave close to a *random walk* (tomorrow's best guess is today's price). The value of this project is that it **measures this honestly** instead of claiming success: no data leakage, three baselines, and walk-forward validation. Section 10 explains why the model loses and what would improve it.
+
+Numbers change every time you run the app, because new market data arrives every day and training has some randomness. Always quote the numbers on screen during the demo.
+
+> Older versions of these documents claimed the model was "30% better than the baseline". That claim came from a **bug**: the baselines were converted back to dollars with the wrong formula, which made them look far worse than they were. It was fixed in December 2026 (see `PROJECT_SUMMARY.md`, Fix history).
+
+---
+
+## 3. Technology
+
+| Part | Library | Used for |
+|---|---|---|
+| Neural network | PyTorch (`torch`) | BiLSTM model, training loop |
+| Data download | `yfinance` | Daily prices from Yahoo Finance |
+| Data handling | `pandas`, `numpy` | Tables, dates, arrays |
+| Scaling and metrics | `scikit-learn` | `MinMaxScaler`, RMSE, MAE |
+| Dashboard | Streamlit (≥ 1.45) | The web app |
+| Charts | Plotly | Interactive charts |
+| Tests | `pytest` | Automated correctness tests |
+| Optional | `arch`, `statsmodels`, `matplotlib` | GARCH helper (not shown in app), extras |
+
+Tested with Python 3.13, Streamlit 1.66, PyTorch 2.13 (CPU), Plotly 7.1 on Windows 11. No GPU is needed.
+
+## 4. Files
 
 ```
 carbon-forecaster/
-├── app.py                 # Main Streamlit dashboard
-├── model.py              # BiLSTM model, training, evaluation, forecasting
-├── data_loader.py        # Data downloading, preprocessing, sequence creation
-├── requirements.txt      # Python dependencies
-├── README.md            # Project documentation (this file)
-└── .gitignore           # Git ignore patterns
+├── app.py                    Streamlit dashboard (the user interface)
+├── data_loader.py            Download, align, split, scale, make windows
+├── model.py                  BiLSTM, training, evaluation, baselines, forecast, walk-forward
+├── config.py                 Default settings as Python dataclasses (used by tests)
+├── requirements.txt          Python packages to install
+├── .streamlit/config.toml    Dashboard theme (dark green) and Streamlit settings
+├── test_app.py               End-to-end smoke test (needs internet)
+├── test_correctness.py       Offline pytest suite: leakage, baselines, model, metrics
+├── test_loader_offline.py    Offline pytest suite: data pipeline with fake data
+├── test_yfinance_multiindex.py  Offline pytest suite: Yahoo column format and date joins
+└── *.md / *.txt              Documentation
 ```
 
-### File Responsibilities
+`CODE_WALKTHROUGH.md` explains every function in these files.
 
-| File | Purpose |
-|------|---------|
-| **app.py** | Streamlit UI, dashboard layout, interactive charts, user controls |
-| **model.py** | BiLSTM architecture, training loop, evaluation metrics, forecasting logic |
-| **data_loader.py** | Download from Yahoo Finance, data alignment, preprocessing, sequence creation |
-| **requirements.txt** | All required Python packages |
+## 5. Install and run (Windows PowerShell)
 
----
-
-## 🚀 Quick Start (Windows with PowerShell)
-
-### Step 1: Create and Navigate to Project Directory
 ```powershell
-# Create the project folder (if not already created)
-New-Item -ItemType Directory -Path "C:\YourPath\carbon-forecaster" -Force
-Set-Location "C:\YourPath\carbon-forecaster"
-```
-
-### Step 2: Create a Python Virtual Environment
-```powershell
-# Create virtual environment
+cd "D:\Clg Academics\New_Mini_Project\carbon-forecaster"
 python -m venv venv
-
-# Activate virtual environment
 .\venv\Scripts\Activate.ps1
-```
-
-**Note:** If you get an execution policy error:
-```powershell
-Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-```
-
-### Step 3: Install Dependencies
-```powershell
-# Upgrade pip
-python -m pip install --upgrade pip
-
-# Install requirements
 pip install -r requirements.txt
-```
-
-**Installation typically takes 3-5 minutes depending on internet speed.**
-
-### Step 4: Run the Application
-```powershell
-# Start Streamlit app
 streamlit run app.py
 ```
 
-The app will open automatically in your default browser (usually http://localhost:8501).
+The dashboard opens at http://localhost:8501. If PowerShell refuses to run `Activate.ps1`, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
 
----
+To run the tests:
 
-## 📊 How to Use the Dashboard
-
-### Sidebar Controls
-
-1. **Carbon ETF Ticker** - Select which ticker to forecast (default: KRBN)
-2. **Lookback Window** - Set input sequence length (default: 60 days)
-3. **Forecast Horizon** - Set prediction length (default: 30 days)
-4. **Training Epochs** - Number of training iterations (default: 15)
-5. **Batch Size** - Training batch size (default: 32)
-6. **Years of Historical Data** - How much history to download (default: 5)
-
-### Main Dashboard Sections
-
-#### 1. Key Metrics (Top Cards)
-- **Latest Price:** Current carbon ETF closing price
-- **30-Day Avg Forecast:** Average predicted price
-- **Volatility (Std Dev):** Standard deviation of predictions
-- **Market Trend:** Bullish/Bearish indicator based on forecast
-
-#### 2. Performance Metrics
-- **BiLSTM Model:** RMSE, MAE, MAPE on test data
-- **Baseline Model:** RMSE, MAE, MAPE for no-change forecast
-- **Improvement:** % improvement of BiLSTM over baseline
-
-#### 3. Interactive Chart
-- Green line: Historical prices
-- Orange dashed line: 30-day forecast
-- Vertical line: Today's date
-- Hover for exact values
-
-#### 4. 30-Day Forecast Table
-- Day-by-day predictions
-- Price change from today
-- Percentage change
-- Expandable table view
-
----
-
-## 🧠 How the Model Works
-
-### BiLSTM Architecture
-
-```
-Input (60 days × 3 features)
-    ↓
-BiLSTM Layer (32 hidden units, bidirectional)
-    ↓
-Fully Connected Layer (64 units)
-    ↓
-Output Layer (30 predictions)
-    ↓
-Output (30-day forecast)
-```
-
-**Key Parameters:**
-- **Input:** 60 days of historical data
-- **Features:** Carbon price, Brent crude, Natural gas
-- **Hidden Units:** 32 (bidirectional = 64 total)
-- **Dropout:** 0.2 (prevents overfitting)
-- **Output:** 30 day-ahead predictions
-- **Optimizer:** Adam (lr=0.001)
-- **Loss:** Mean Squared Error (MSE)
-
-### Data Pipeline
-
-1. **Download:** 5 years of daily closing prices
-   - KRBN (carbon ETF)
-   - BZ=F (Brent crude oil proxy)
-   - NG=F (natural gas proxy)
-
-2. **Align & Clean:**
-   - Synchronize dates across tickers
-   - Fill missing values (forward/backward fill)
-   - Remove remaining NaN values
-
-3. **Scale:**
-   - Use MinMaxScaler to normalize to [0, 1]
-   - Prevent large values from dominating training
-
-4. **Sequence Creation:**
-   - Sliding windows of 60 days (input)
-   - Target: next 30 days of carbon price
-   - No temporal leakage (chronological split)
-
-5. **Train/Val/Test Split:**
-   - Training: 70% of sequences
-   - Validation: 15% of sequences
-   - Testing: 15% of sequences
-   - **Chronological split (no shuffling)** to preserve time series properties
-
-### Training Process
-
-- **Epochs:** 15-20 iterations (each sample seen once per epoch)
-- **Batch Size:** 32 samples processed together
-- **Early Stopping:** Stops if validation loss doesn't improve for 5 epochs
-- **Learning Rate:** 0.001 (Adam optimizer)
-- **Typical Training Time:** 1-2 minutes on CPU
-
-### Forecasting & Analysis
-
-1. **Generate Predictions:**
-   - Use latest 60 days as input
-   - Model outputs 30 predicted prices
-   - Inverse-scale predictions to original price units
-
-2. **Calculate Volatility:**
-   - Standard deviation of 30-day forecast
-   - Higher = more price fluctuation expected
-
-3. **Analyze Trend:**
-   - Average forecast vs. latest price
-   - If avg > latest: **Bullish** 📈
-   - If avg < latest: **Bearish** 📉
-   - Calculate expected % change
-
----
-
-## 📈 Understanding the Metrics
-
-### RMSE (Root Mean Squared Error)
-- **What it is:** Square root of average squared differences
-- **Units:** Same as prices (dollars)
-- **Lower is better:** Typical values $5-50
-- **Interpretation:** On average, predictions are off by ~$RMSE
-
-### MAE (Mean Absolute Error)
-- **What it is:** Average absolute difference
-- **Units:** Same as prices (dollars)
-- **Lower is better:** Typical values $5-40
-- **Interpretation:** Typical prediction error magnitude
-
-### MAPE (Mean Absolute Percentage Error)
-- **What it is:** Average absolute % error
-- **Units:** Percentage (%)
-- **Lower is better:** Typical values 5%-15%
-- **Interpretation:** Model is off by ~MAPE% on average
-
-### Baseline Comparison
-- **Baseline:** Predicts constant price (latest price for all 30 days)
-- **Why compare?** If model is worse than baseline, it's useless
-- **Good sign:** BiLSTM RMSE < Baseline RMSE
-- **Realistic expectation:** 10-30% improvement typical
-
----
-
-## 🔧 Troubleshooting
-
-### Problem: "ModuleNotFoundError: No module named 'torch'"
-
-**Solution:**
 ```powershell
-# Reinstall PyTorch explicitly
-pip install torch==2.0.1 -f https://download.pytorch.org/whl/cpu/torch_stable.html
+python -m pytest -q test_correctness.py test_loader_offline.py test_yfinance_multiindex.py
 ```
 
-### Problem: "No data available for ticker KRBN"
+Expected: **31 passed**. These tests use synthetic data, so they work offline. `python test_app.py` is a separate end-to-end check that downloads real data.
 
-**Reason:** Yahoo Finance may be temporarily unavailable or ticker is invalid.
+---
 
-**Solution:**
-1. Try again in a few minutes (Yahoo Finance may have temporary outages)
-2. Use a different ticker in the dropdown
-3. Check your internet connection
+## 6. How the data is prepared (`data_loader.py`)
 
-### Problem: "ConnectTimeout" or Network Error
+Step by step, with the real numbers from the 26 Dec 2026 KRBN run:
 
-**Reason:** Cannot download data from Yahoo Finance.
+1. **Download.** Daily closing prices for the chosen ETF (KRBN, GRN or KCCA), Brent crude futures (`BZ=F`) and natural gas futures (`NG=F`) for the last 5 years. KRBN gave **1,254 trading days** (28 Dec 2021 → 24 Dec 2026).
+2. **Align.** Energy futures and the ETF do not trade on exactly the same days. All three are joined on the **ETF's trading calendar** (a *left join*). If oil or gas has no price on a day the ETF traded, the previous day's price is carried forward (**forward fill**); a gap at the very start is filled backwards (**backward fill**).
+3. **Split chronologically, before anything else.**
+   - Train: first 70% of days → rows 0–876 (877 days)
+   - Gap of 30 days (the forecast horizon) → skipped
+   - Validation: next 15% → 188 days
+   - Gap of 30 days → skipped
+   - Test: everything after → 129 days (the most recent ~6 months)
 
-**Solution:**
-```powershell
-# Test internet connectivity
-Test-NetConnection www.google.com
+   The gaps make sure that no 30-day target in one part overlaps the next part.
+4. **Scale.** A `MinMaxScaler` is **fitted on the training rows only** and then applied to all three parts. It maps each feature to 0–1 using the training minimum and maximum: `scaled = (x − min) / (max − min)`. Validation and test values can therefore fall outside 0–1 (for example if prices later go above the training maximum). That is expected and correct: fitting on all data would leak future information into training.
+5. **Make windows (sequences).** A sliding window turns the table into training examples. Each example has:
+   - **Input X**: 60 consecutive days × 3 features (carbon, Brent, gas) → shape `(60, 3)`
+   - **Target y**: the next 30 days of the **carbon price only** → shape `(30,)`
 
-# If network is fine, try using a VPN or waiting
+   The window moves forward one day at a time. KRBN gave **788 training, 99 validation and 40 test windows**. Each part makes `rows − 60 − 30 + 1` windows.
+6. **Remember the latest window.** The last 60 days of data are kept to make the real future forecast.
+
+## 7. The model (`model.py`)
+
+```
+Input: 60 days × 3 features
+   ↓
+Bidirectional LSTM, 32 hidden units per direction
+   (forward LSTM reads day 1→60, backward LSTM reads day 60→1)
+   ↓
+Final hidden state of each direction, joined → 64 numbers
+   ↓
+Fully connected layer 64 → 64, ReLU activation
+   ↓
+Dropout 0.2 (training only)
+   ↓
+Fully connected layer 64 → 30
+   ↓
+Output: 30 scaled prices (day 1 … day 30)
 ```
 
-### Problem: "CUDA out of memory" Error
+- **Trainable parameters:** 15,582 (9,472 in the BiLSTM, 4,160 in the first dense layer, 1,950 in the output layer).
+- **All 30 days are predicted at once** (a "multi-output" or "direct" forecast), not one day at a time.
+- **Why bidirectional?** Both directions read the *same 60 past days*; the backward pass does **not** see the future. Reading the window in both directions gives the network two summaries of the recent past (one that ends on the most recent days, one that ends on the oldest), which can help it pick out patterns. Nothing from after "today" is used.
+- **Dropout** randomly switches off 20% of the dense layer's outputs during training so the network cannot rely on any single path (reduces overfitting). With one LSTM layer, PyTorch applies no dropout inside the LSTM itself.
 
-**Reason:** GPU memory insufficient (unlikely on CPU mode).
+### Training
 
-**Solution:**
-1. Reduce batch size from 32 to 16 or 8
-2. Reduce epochs from 20 to 10
-3. This project is designed for CPU—GPU not required
+| Setting | Value | Meaning |
+|---|---|---|
+| Loss | Mean Squared Error (MSE) on scaled prices | Average of squared errors, all 30 days |
+| Optimizer | Adam, learning rate 0.001 | Adjusts every weight after each batch |
+| Batch size | 32 | Windows processed together per update |
+| Max epochs | 15 | Full passes over the training windows |
+| Early stopping | patience 5 | Stop if validation loss has not improved for 5 epochs |
+| Best weights | restored | After stopping, go back to the epoch with the lowest validation loss |
+| Seed | 42 | Fixes NumPy/PyTorch randomness for repeatable runs |
 
-### Problem: Streamlit App Won't Start
+Training windows are **shuffled into random batches**. That is safe: the split itself is chronological, each window keeps its days in order, and shuffling only changes which windows are grouped together in a batch.
 
-**Solution:**
-```powershell
-# Clear Streamlit cache
-streamlit cache clear
+In the 26 Dec run, the best validation loss was at **epoch 3**, training stopped at epoch 8, and the epoch-3 weights were restored.
 
-# Try running again
-streamlit run app.py
+## 8. How the model is judged
 
-# Or run with specific host/port
-streamlit run app.py --server.port 8501 --server.address localhost
-```
+All scores are computed on the **test windows** (the most recent period, never used for training or early stopping), after converting predictions back to dollars.
 
-### Problem: "ImportError" on Windows
+| Metric | Formula | Meaning |
+|---|---|---|
+| **RMSE** | √ mean((actual − predicted)²) | Typical error in dollars; big misses count extra |
+| **MAE** | mean(\|actual − predicted\|) | Average error in dollars |
+| **MAPE** | mean(\|actual − predicted\| / actual) × 100 | Average error as a % of the price |
+| **Directional accuracy** | % of forecast days where the predicted move (up/down from the last known price) has the same sign as the real move | 50% ≈ coin flip |
+| **Error by forecast day** | RMSE and MAE for day 1, day 2, … day 30 separately | Shows how error grows with distance |
 
-**Reason:** PyTorch version mismatch with Windows.
+Each metric is averaged over all test windows × all 30 days (40 × 30 = 1,200 predictions in the 26 Dec run).
 
-**Solution:**
-```powershell
-# Uninstall and reinstall PyTorch specifically for Windows CPU
-pip uninstall torch -y
-pip install torch==2.0.1 --index-url https://download.pytorch.org/whl/cpu
-```
+### The three baselines
 
----
+| Baseline | Rule | Why it matters |
+|---|---|---|
+| **Naive** | Every future day = the last known price | The standard benchmark. A model that can't beat "no change" adds nothing. |
+| **Drift** | Take the change between the last two days and continue it in a straight line | Tests whether simple momentum works. One big daily jump makes it badly wrong 30 days out. |
+| **20-day MA** | Every future day = the average of the last 20 days | A smoothed version of naive; less sensitive to one noisy day. |
 
-## 📚 Model Explanation for College Viva
+The dashboard's verdict banner compares the BiLSTM with **naive**: `improvement = (naive RMSE − model RMSE) / naive RMSE × 100`. A negative value means the model is worse.
 
-### What is a BiLSTM?
+### Walk-forward validation (the **Validate** button)
 
-**LSTM (Long Short-Term Memory):**
-- Recurrent neural network (RNN) designed for sequence data
-- Solves "vanishing gradient problem" of basic RNNs
-- **Memory cells** store information over long sequences
-- Good for time series where distant past affects present
+One test period can be lucky or unlucky. Walk-forward validation repeats the test 5 times on different periods:
 
-**Bidirectional LSTM:**
-- Processes sequence forward AND backward simultaneously
-- Forward pass: learns from past → future
-- Backward pass: learns from future → past
-- Combines both contexts for better predictions
-- Especially useful when future events affect current state
+- All windows are split into 6 equal blocks (154 windows each in the 26 Dec run).
+- Fold 1 trains on block 1 and tests on block 2; fold 2 trains on blocks 1–2 and tests on block 3; … fold 5 trains on blocks 1–5 and tests on block 6 (an *expanding window*).
+- Inside each fold, the last 15% of the training part is held out for early stopping (patience 3), and 30 windows are thrown away (**purged**) before the validation part and before the test block so overlapping targets cannot leak.
+- The app reports mean ± standard deviation of RMSE, MAE and MAPE across folds. A large ± means performance depends heavily on the period.
 
-**Why BiLSTM for Carbon Prices?**
-- Carbon prices influenced by both past trends and future expectations
-- Backward pass captures policy announcements' future impact on past prices
-- Creates richer feature representations
+## 9. The future forecast and the summary cards
 
-### Data Leakage Prevention
+After evaluation, the model is fed the **latest 60 days** and outputs prices for the next 30 **trading days**. Dates skip weekends and US market holidays (NYSE calendar: New Year, MLK Day, Presidents Day, Good Friday, Memorial Day, Juneteenth, 4 July, Labor Day, Thanksgiving, Christmas).
 
-**What is data leakage?**
-- Using information from future to predict past
-- Leads to unrealistically good validation metrics
-- Model fails on truly unseen data
+| Card | How it is calculated |
+|---|---|
+| **Latest price** | Last closing price in the data |
+| **30-day avg forecast** | Mean of the 30 forecast prices; the badge shows the difference from today in $ and % |
+| **Forecast volatility** | Standard deviation of the forecast's daily log-returns `ln(Pₜ/Pₜ₋₁)`, × √252 × 100 → an **annualised %**. It measures how jagged the predicted path is, **not** a confidence interval. |
+| **Market trend** | **Bullish** if the day-30 forecast is above today's price, **Bearish** if below. The % is `(day-30 price − today) / today × 100`. |
 
-**How we prevent it:**
-1. **Chronological Split:** Train on early data, test on later data
-2. **No Shuffling:** Time series order preserved
-3. **Scaler Fitted Only on Training Data:** Validation/test use training stats
-4. **Sequences Don't Overlap Across Splits:** Each sample used only once
+Forecast tab extra cards: **Forecast low / high** (min and max of the 30 values), **Day 30 price**, **Range** (high − low, also as % of today's price).
 
-### Why Compare Against Baseline?
+These numbers describe what the model predicts. Given section 2, they are not reliable trading signals.
 
-- **Baseline:** Always predict latest price (no change)
-- **Benchmark:** If model beats baseline, it captures real patterns
-- **Realistic:** Many financial models fail this simple test
-- **Educational:** Shows importance of baselines in ML
+## 10. Why the model loses, and how it could improve
 
-### Volatility as Standard Deviation
+- **Prices are close to a random walk.** Day-to-day changes are mostly noise, so "tomorrow ≈ today" is very hard to beat.
+- **The model predicts the price level from scratch.** If its first-day guess is off by $2, the whole 30-day path is off by about $2. The naive baseline starts *exactly* at today's price.
+- **Small data.** ~1,250 days → 788 training windows, and those windows overlap heavily, so there are far fewer *independent* examples than it seems.
+- **Regime change.** Validation and test periods can sit outside the training price range, where a model trained on 0–1 scaled values extrapolates poorly.
 
-- **Simple measure:** How spread out are the forecasts?
-- **High volatility:** Prices expected to fluctuate wildly
-- **Low volatility:** Prices stable and predictable
-- **Not confidence intervals:** Just a basic spread measure
+Ideas that would likely help (not implemented): predict the **change from the last price** instead of the level (so the starting point is the naive forecast); predict returns (`target_mode='return'` exists in `data_loader.py` but is not used by the app); add more years or more instruments; report probability ranges (quantile loss, Monte Carlo dropout); tune hyperparameters on walk-forward folds.
 
----
+## 11. How data leakage is prevented
 
-## ⚠️ Important Limitations & Disclaimers
+*Data leakage* means information from the future sneaks into training, making test scores look better than they would be in real life.
 
-### This Project Is For Educational Purposes Only
+1. **Chronological split**: train on the past, validate on later data, test on the most recent data.
+2. **Gaps between splits** of one horizon (30 days), so a target window never crosses into the next split.
+3. **Scaler fitted on training rows only.**
+4. **Early stopping uses validation data, never test data.**
+5. **Walk-forward folds purge** 30 windows at each boundary and early-stop on their own validation block.
+6. **Baselines use only information available at the end of each input window.**
 
-1. **Real-World Unpredictability:**
-   - Carbon markets influenced by policy, politics, global events
-   - Black swans and unprecedented events impossible to predict
-   - Historical patterns don't guarantee future results
+These are checked by automated tests (`TestDataLeakage`, `TestBaselineScaling`, `TestEarlyStopping` in `test_correctness.py`).
 
-2. **Model Limitations:**
-   - BiLSTM captures patterns but can't predict regime shifts
-   - Limited to historical correlations
-   - No handling of structural market changes
+## 12. Limitations
 
-3. **Data Quality:**
-   - Yahoo Finance data may contain gaps or errors
-   - Missing data handling is basic (forward/backward fill)
-   - No adjustment for splits/dividends (not applicable for ETF)
-
-4. **No Uncertainty Quantification:**
-   - Point estimates without confidence intervals
-   - No probability distributions
-   - False impression of certainty
-
-5. **Training Data Constraints:**
-   - Only 5 years of history
-   - Market conditions change significantly over time
-   - Recent patterns may differ from historical
-
-### Do NOT Use For:
-- ❌ Real investment decisions
-- ❌ Trading with real money
-- ❌ Replacing financial advisors
-- ❌ High-stakes financial planning
-
-### DO Use For:
-- ✅ Learning deep learning concepts
-- ✅ Understanding time series forecasting
-- ✅ Experimenting with PyTorch
-- ✅ Understanding ML project workflows
-- ✅ College coursework and viva
-
----
-
-## 🎯 Expected Results
-
-### Performance Benchmarks
-
-Typical results on KRBN data:
-- **Training Time:** 1-2 minutes
-- **RMSE:** $3-8 (depending on price volatility)
-- **MAE:** $2-6
-- **MAPE:** 5%-12%
-- **Baseline vs BiLSTM:** BiLSTM typically 15-30% better
-
-### Dashboard Features Expected
-
-✅ Historical price line chart (120 days)
-✅ Forecast line (30 days, dashed orange)
-✅ Interactive Plotly chart with hover details
-✅ Metrics cards showing latest price, forecast, volatility, trend
-✅ Comparison tables (model vs baseline)
-✅ Expandable forecast table
-✅ Model architecture explanation
-✅ Data processing pipeline details
-✅ Limitations and disclaimers section
-
----
-
-## 🔄 Development Workflow
-
-### Typical Session Flow
-
-1. **Start App:**
-   ```powershell
-   streamlit run app.py
-   ```
-
-2. **Configure Sidebar:**
-   - Set ticker, lookback, forecast horizon, epochs
-
-3. **Click "Train Model":**
-   - Downloads data (30-60 seconds)
-   - Trains model (60-120 seconds)
-   - Evaluates on test set (10 seconds)
-   - Generates forecast (5 seconds)
-
-4. **View Results:**
-   - Check metrics (model vs baseline)
-   - Review interactive chart
-   - Explore forecast table
-   - Read model information
-
-5. **Experiment:**
-   - Adjust parameters
-   - Try different tickers
-   - Observe how changes affect predictions
+- Educational project: **not financial advice**. Do not trade with it.
+- No uncertainty bands: the forecast is a single line.
+- Uses only three price series; no news, policy or supply information.
+- Carbon ETFs exist only since 2020, so history is short.
+- Yahoo Finance data can have gaps or late corrections.
+- `GRN` is an exchange-traded *note* (a bond-like product), not a fund; it is treated the same way here.
 
----
-
-## 📖 File Details
-
-### app.py
-- **Lines:** ~400
-- **Key Functions:**
-  - `create_forecast_chart()` - Plotly interactive visualization
-  - `display_metrics()` - Metric cards and comparison
-  - `display_model_info()` - Architecture and methodology info
-  - `main()` - Streamlit app orchestration
-
-### model.py
-- **Lines:** ~450
-- **Key Classes:**
-  - `BiLSTMModel` - PyTorch neural network
-  - `ModelTrainer` - Training and evaluation loop
-- **Key Functions:**
-  - `create_and_train_model()` - Complete training pipeline
-  - `evaluate_model()` - Calculate metrics on test set
-  - `generate_forecast()` - Make 30-day predictions
-  - `analyze_trend()` - Bullish/bearish determination
-
-### data_loader.py
-- **Lines:** ~350
-- **Key Functions:**
-  - `download_data()` - Yahoo Finance download
-  - `download_energy_features()` - Brent and natural gas data
-  - `align_and_merge_data()` - Synchronize datasets
-  - `create_sequences()` - Generate LSTM sequences
-  - `prepare_data()` - Complete data pipeline
-  - `inverse_transform_predictions()` - Scale back to original units
-
----
-
-## 🏃 Running on Different Systems
-
-### Windows with Anaconda
-```powershell
-# Create conda environment
-conda create -n carbon-forecast python=3.9
-
-# Activate
-conda activate carbon-forecast
-
-# Install PyTorch via conda (recommended for Windows)
-conda install pytorch::pytorch torchvision torchaudio -c pytorch
-
-# Install other packages
-pip install -r requirements.txt
-
-# Run
-streamlit run app.py
-```
-
-### Linux/Mac
-```bash
-# Create virtual environment
-python3 -m venv venv
-source venv/bin/activate
-
-# Install requirements
-pip install -r requirements.txt
-
-# Run
-streamlit run app.py
-```
-
----
-
-## 📞 Support & FAQ
-
-### Q: Why does training take so long?
-**A:** BiLSTM processes sequences bidirectionally. Typical laptop CPU training: 1-2 min. GPU: 10-30 sec (if CUDA available).
-
-### Q: Can I predict further than 30 days?
-**A:** Yes, change `forecast_horizon` in sidebar. Longer forecasts are less reliable.
-
-### Q: Why use energy data?
-**A:** Carbon prices correlate with oil/gas prices. Added features improve model learning.
-
-### Q: What if KRBN is unavailable?
-**A:** Try alternative ticker in dropdown, or use `prepare_data(ticker='GEX')` for a different ETF.
-
-### Q: How do I save the trained model?
-**A:** Add this to `model.py`:
-```python
-torch.save(model.state_dict(), 'model_weights.pt')
-```
-
-### Q: Can I use this for real trading?
-**A:** **NO.** This is educational only. Always use professional tools and advisors for real trading.
-
----
-
-## 🎓 Learning Outcomes
-
-After completing this project, you'll understand:
-
-✅ **Deep Learning Fundamentals**
-- LSTM and Bidirectional LSTM architecture
-- Sequence-to-sequence modeling
-- Time series forecasting techniques
-
-✅ **PyTorch Fundamentals**
-- Building custom neural networks
-- Training loops and optimization
-- Model evaluation and inference
-
-✅ **Data Engineering**
-- Working with financial data APIs
-- Data preprocessing and scaling
-- Time series data handling
-
-✅ **Machine Learning Best Practices**
-- Train/val/test splitting for time series
-- Data leakage prevention
-- Baseline model comparison
-- Hyperparameter selection
-
-✅ **Full-Stack ML Deployment**
-- Building interactive dashboards
-- Connecting ML models to UI
-- Real-time predictions
-
----
-
-## 📄 License
-
-This project is provided as-is for educational purposes. Use at your own risk. Not financial advice.
-
----
-
-## ✍️ Project Author
-
-**College Mini Project** - Carbon Credit Forecaster
-Created: October 2026
-
----
-
-## 🚀 Next Steps & Improvements
-
-### Possible Enhancements:
-1. Add confidence intervals (quantile regression)
-2. Use ensemble methods (multiple models)
-3. Add sentiment analysis from news
-4. Implement trading strategy backtesting
-5. Deploy to cloud (Heroku, AWS, Google Cloud)
-6. Add user authentication and result storage
-7. Support multiple cryptocurrencies
-8. Real-time WebSocket data updates
-
----
-
-**Happy Learning! 📚🚀**
-
-For questions, refer to model explanations in the dashboard or consult your instructor.
+## 13. Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `ModuleNotFoundError` | Activate the venv (`.\venv\Scripts\Activate.ps1`), then `pip install -r requirements.txt` |
+| "Could not load market data" | Check internet; Yahoo Finance may be briefly down. Click **Refresh**, then **Train model** again |
+| Port 8501 in use | `streamlit run app.py --server.port 8502` |
+| Crash with `UnicodeEncodeError` in a console | Fixed (console prints are ASCII now). If it appears, set `$env:PYTHONIOENCODING = "utf-8"` |
+| Old results after changing sliders | Sliders don't retrain. Click **Train model** again; a blue notice reminds you |
+| "Train a model first" when clicking Validate | Walk-forward reuses the downloaded data; train once first |
+
+## 14. Glossary (short)
+
+- **ETF**: a fund traded on a stock exchange like a share. **ETN**: a similar product that is a bank's debt note.
+- **Trading day**: a day the US stock market is open (~252 per year).
+- **Lookback**: how many past days the model reads (60).
+- **Horizon**: how many future days it predicts (30).
+- **Window / sequence**: one training example (60 days in → 30 days out).
+- **Epoch**: one pass through all training windows.
+- **Batch**: group of windows used for one weight update.
+- **Validation loss**: error on the validation windows; used to stop training.
+- **Overfitting**: learning noise in the training data so that new data is predicted badly.
+- **Log-return**: `ln(today / yesterday)`, roughly the % change.
+- **Annualised volatility**: daily standard deviation × √252.
+
+The full glossary of dashboard terms is in `../Dashboard_Presentation_Guide.pdf`.
