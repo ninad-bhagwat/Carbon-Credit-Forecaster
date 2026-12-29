@@ -177,7 +177,11 @@ Running `python model.py` directly trains and evaluates once in the console. The
 | `tone_class(v)` | Returns `pos`/`neg`/`neu` for green/red/grey colouring. |
 | `section(title, subtitle)` | Draws a section heading. |
 | `kpi_card(...)`, `render_kpis(cards)` | HTML for one summary card; lays cards out in a responsive grid. |
-| `style_fig(fig, ...)` | Applies the dark chart theme to any Plotly figure. |
+| `style_fig(fig, ...)` | Applies the current theme's chart styling to any Plotly figure. |
+| `sparkline(values, colour)` | Small trend line drawn inside a summary card. |
+| `load_market_data(ticker, years)` | Cached prices for the market explorer; works before any model is trained. |
+| `remember(key, default)`, `keep_tab_controls()` | Keep each tab's sliders and buttons as they were when you switch tabs (only the open tab runs). |
+| `theme_toggle` | Light/Dark buttons in the sidebar. They press Streamlit's own ⋮ menu theme switch, then rerun the script so `THEME` and `COLORS` match. |
 | `html_block(markup)` | Removes blank lines from HTML so Streamlit's Markdown doesn't turn it into a code block. |
 
 ### Trading calendar
@@ -188,10 +192,15 @@ Running `python model.py` directly trains and evaluates once in the console. The
 ### Charts
 | Function | Chart |
 |---|---|
-| `create_business_day_forecast_chart` | History (last ~120 days) as a line, forecast as a dashed line in a shaded area, a vertical "Today" marker |
+| `create_business_day_forecast_chart` | History (3M/6M/1Y/All) and forecast as lines, a band of ± the test RMSE for each day (not a confidence interval), the inspected day, a vertical "Last close" marker |
 | `create_baseline_bar_chart` | Horizontal bars: test RMSE for BiLSTM and the three baselines |
 | `create_horizon_chart` | RMSE and MAE for each forecast day 1…30 |
 | `create_loss_chart` | Training and validation loss per epoch, with the best epoch marked |
+| `create_forecast_change_chart` | Predicted % change from the last close, per forecast day |
+| `create_replay_chart` | One test window: input prices, actual, BiLSTM and naive |
+| `create_scatter_chart` | Predicted vs. actual price for a chosen forecast day |
+| `create_split_chart` | Price history coloured by train / validation / test |
+| `create_market_chart`, `create_volatility_chart`, `create_returns_chart`, `create_monthly_heatmap`, `create_correlation_chart` | Market explorer: prices, 20-day volatility, daily moves, monthly returns, 60-day correlation with energy |
 | `create_wf_chart` | RMSE per walk-forward fold with the mean as a line |
 
 ### Page sections
@@ -229,7 +238,7 @@ Python **dataclasses** that hold default settings in one place:
 `Config` combines them and can `to_dict()`, `save()`/`load()` JSON, and make an 8-character hash. The tests use it; the app reads its settings from the sidebar instead.
 
 ## 5. `.streamlit/config.toml`
-Streamlit's settings file: dark theme colours (`primaryColor = "#34d399"` green, near-black background), minimal toolbar, and usage statistics turned off.
+Streamlit's settings file: a `[theme.light]` and a `[theme.dark]` palette (the first visit follows the system setting), the ⋮ menu that holds the theme switch, and usage statistics turned off.
 
 ## 6. Tests
 Run: `python -m pytest -q test_correctness.py test_loader_offline.py test_yfinance_multiindex.py` → 31 passed.

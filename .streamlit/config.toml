@@ -1,19 +1,34 @@
+# Both palettes are defined here; the viewer's choice (or system setting) picks one.
+# app.py reads the active one through st.context.theme and matches its CSS and charts.
 [theme]
-base = "dark"
+baseRadius = "0.6rem"
+font = "sans serif"
+
+[theme.light]
+primaryColor = "#047857"
+backgroundColor = "#f3f8f5"
+secondaryBackgroundColor = "#e4eee9"
+textColor = "#10231c"
+borderColor = "#cbdcd4"
+
+[theme.light.sidebar]
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#eaf3ee"
+
+[theme.dark]
 primaryColor = "#34d399"
 backgroundColor = "#0a100e"
 secondaryBackgroundColor = "#111a17"
 textColor = "#e6efe9"
 borderColor = "#1f2e29"
-baseRadius = "0.6rem"
-font = "sans serif"
 
-[theme.sidebar]
+[theme.dark.sidebar]
 backgroundColor = "#0d1512"
 secondaryBackgroundColor = "#14201c"
 
 [client]
-toolbarMode = "minimal"
+# "viewer" keeps the ⋮ menu, which holds Streamlit's own Light/Dark/System switch
+toolbarMode = "viewer"
 
 [browser]
 gatherUsageStats = false

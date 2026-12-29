@@ -49,7 +49,7 @@ Numbers change every time you run the app, because new market data arrives every
 | Data download | `yfinance` | Daily prices from Yahoo Finance |
 | Data handling | `pandas`, `numpy` | Tables, dates, arrays |
 | Scaling and metrics | `scikit-learn` | `MinMaxScaler`, RMSE, MAE |
-| Dashboard | Streamlit (≥ 1.45) | The web app |
+| Dashboard | Streamlit (≥ 1.66) | The web app |
 | Charts | Plotly | Interactive charts |
 | Tests | `pytest` | Automated correctness tests |
 | Optional | `arch`, `statsmodels`, `matplotlib` | GARCH helper (not shown in app), extras |
@@ -65,7 +65,7 @@ carbon-forecaster/
 ├── model.py                  BiLSTM, training, evaluation, baselines, forecast, walk-forward
 ├── config.py                 Default settings as Python dataclasses (used by tests)
 ├── requirements.txt          Python packages to install
-├── .streamlit/config.toml    Dashboard theme (dark green) and Streamlit settings
+├── .streamlit/config.toml    Dashboard themes (light and dark) and Streamlit settings
 ├── test_app.py               End-to-end smoke test (needs internet)
 ├── test_correctness.py       Offline pytest suite: leakage, baselines, model, metrics
 ├── test_loader_offline.py    Offline pytest suite: data pipeline with fake data
