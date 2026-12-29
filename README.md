@@ -61,6 +61,7 @@ Tested with Python 3.13, Streamlit 1.66, PyTorch 2.13 (CPU), Plotly 7.1 on Windo
 ```
 carbon-forecaster/
 ├── app.py                    Streamlit dashboard (the user interface)
+├── landing.py                Interactive landing page that opens the dashboard
 ├── data_loader.py            Download, align, split, scale, make windows
 ├── model.py                  BiLSTM, training, evaluation, baselines, forecast, walk-forward
 ├── config.py                 Default settings as Python dataclasses (used by tests)

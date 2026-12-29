@@ -51,6 +51,7 @@ from model import (
     walk_forward_validation
 )
 from config import Config, DataConfig, ModelConfig, EvaluationConfig
+from landing import render_landing
 
 # Configure logging
 logging.basicConfig(level=logging.WARNING)
@@ -540,7 +541,7 @@ def show_chart(fig, key):
 
 # Only the open tab runs, and Streamlit forgets widgets that didn't run. Tab controls therefore take
 # their default through remember(), and main() calls keep_tab_controls() to hold on to their values.
-TAB_CONTROLS = ("fc_", "mkt_", "perf_", "loss_")
+TAB_CONTROLS = ("fc_", "mkt_", "perf_", "loss_", "cfg_")   # cfg_ = sidebar, absent on the landing page
 
 
 def remember(key, default):
@@ -1413,12 +1414,14 @@ def render_sidebar():
     with sb:
         theme_toggle(key="theme_toggle", data={"theme": THEME}, on_theme_change=lambda: None)
 
+    sb.button("Back to intro", icon=":material/arrow_back:", type="tertiary", on_click=open_view, args=(None,))
+
     sb.markdown("<div class='sb-section'>Market</div>", unsafe_allow_html=True)
     available_tickers = ['KRBN', 'GRN', 'KCCA']  # Valid carbon/green ETFs
     ticker = sb.selectbox(
         "Carbon ETF",
         options=available_tickers,
-        index=0,
+        key=remember("cfg_ticker", available_tickers[0]),
         help="Select carbon or green energy ETF"
     )
     sb.caption(TICKER_INFO.get(ticker, ""))
@@ -1426,7 +1429,7 @@ def render_sidebar():
         "Years of history",
         min_value=2,
         max_value=5,  # carbon ETFs launched 2020; 5 years keeps all three tickers on the same window
-        value=5,
+        key=remember("cfg_years", 5),
         step=1,
         help="Years of daily prices to download (carbon ETFs exist since 2020)"
     )
@@ -1436,7 +1439,7 @@ def render_sidebar():
         "Lookback (days)",
         min_value=30,
         max_value=120,
-        value=60,
+        key=remember("cfg_lookback", 60),
         step=10,
         help="Historical days for model input"
     )
@@ -1444,7 +1447,7 @@ def render_sidebar():
         "Horizon (days)",
         min_value=10,
         max_value=60,
-        value=30,
+        key=remember("cfg_horizon", 30),
         step=10,
         help="Days to predict ahead"
     )
@@ -1452,16 +1455,16 @@ def render_sidebar():
     sb.markdown("<div class='sb-section'>Model</div>", unsafe_allow_html=True)
     with sb.expander("Advanced parameters", icon=":material/tune:"):
         c1, c2 = st.columns(2)
-        hidden_size = c1.number_input("Hidden size", min_value=16, max_value=128, value=32, step=16)
-        num_layers = c2.number_input("LSTM layers", min_value=1, max_value=3, value=1)
-        epochs = c1.number_input("Epochs", min_value=5, max_value=50, value=15)
-        batch_size = c2.number_input("Batch size", min_value=8, max_value=64, value=32, step=8)
-        dropout = st.slider("Dropout", min_value=0.0, max_value=0.5, value=0.2, step=0.05)
+        hidden_size = c1.number_input("Hidden size", min_value=16, max_value=128, step=16, key=remember("cfg_hidden", 32))
+        num_layers = c2.number_input("LSTM layers", min_value=1, max_value=3, key=remember("cfg_layers", 1))
+        epochs = c1.number_input("Epochs", min_value=5, max_value=50, key=remember("cfg_epochs", 15))
+        batch_size = c2.number_input("Batch size", min_value=8, max_value=64, step=8, key=remember("cfg_batch", 32))
+        dropout = st.slider("Dropout", min_value=0.0, max_value=0.5, step=0.05, key=remember("cfg_dropout", 0.2))
         seed = st.number_input(
             "Random seed",
             min_value=0,
             max_value=2**31-1,
-            value=42,
+            key=remember("cfg_seed", 42),
             help="Set seed for NumPy and PyTorch (reproducibility)"
         )
 
@@ -1604,10 +1607,37 @@ def run_walk_forward(cfg):
 
 # ==================== MAIN ====================
 
+def open_view(name):
+    """The page lives in the URL (?view=dashboard), so refresh and bookmarks keep it."""
+    if name:
+        st.query_params["view"] = name
+    else:
+        st.query_params.pop("view", None)
+
+
+def show_landing():
+    """Landing page. It appears at once; prices join in when the download finishes."""
+    with st.container(key="landing_theme"):
+        theme_toggle(key="theme_toggle", data={"theme": THEME}, on_theme_change=lambda: None)
+    prices = st.session_state.get('landing_prices')
+    render_landing(COLORS, prices, on_enter=lambda: open_view("dashboard"),
+                   failed=st.session_state.get('landing_failed', False))
+    if prices is None and not st.session_state.get('landing_failed'):
+        try:
+            st.session_state['landing_prices'] = load_market_data('KRBN', 5)['carbon_close']
+        except Exception as e:
+            logger.warning("Landing page prices unavailable: %s", e)
+            st.session_state['landing_failed'] = True
+        st.rerun()
+
+
 def main():
     """Main Streamlit application."""
 
     keep_tab_controls()
+    if st.query_params.get("view") != "dashboard":
+        show_landing()
+        return
     cfg = render_sidebar()
 
     # Set seeds

@@ -181,6 +181,7 @@ Running `python model.py` directly trains and evaluates once in the console. The
 | `sparkline(values, colour)` | Small trend line drawn inside a summary card. |
 | `load_market_data(ticker, years)` | Cached prices for the market explorer; works before any model is trained. |
 | `remember(key, default)`, `keep_tab_controls()` | Keep each tab's sliders and buttons as they were when you switch tabs (only the open tab runs). |
+| `show_landing()`, `open_view(name)` | Show the landing page (`landing.py`) and switch between it and the dashboard. The page is stored in the URL as `?view=dashboard`. |
 | `theme_toggle` | Light/Dark buttons in the sidebar. They press Streamlit's own ⋮ menu theme switch, then rerun the script so `THEME` and `COLORS` match. |
 | `html_block(markup)` | Removes blank lines from HTML so Streamlit's Markdown doesn't turn it into a code block. |
 
